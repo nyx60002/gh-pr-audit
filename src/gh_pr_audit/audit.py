@@ -80,9 +80,20 @@ class PR:
     author: str
     updated_at: datetime
     labels: tuple[str, ...] = ()
+    assignees: tuple[str, ...] = ()
+    last_activity_at: datetime | None = None
 
     @classmethod
     def from_search(cls, item):
+        assignees = tuple(
+            a["login"] for a in (item.get("assignees") or ())
+            if isinstance(a, dict) and a.get("login")
+        )
+        raw_activity = item.get("lastActivityAt") or item.get("submittedAt")
+        last_activity_at = (
+            datetime.fromisoformat(raw_activity.replace("Z", "+00:00"))
+            if raw_activity else None
+        )
         return cls(
             repo=item["repository"]["nameWithOwner"],
             number=item["number"],
@@ -93,6 +104,8 @@ class PR:
             updated_at=datetime.fromisoformat(
                 item["updatedAt"].replace("Z", "+00:00")
             ),
+            assignees=assignees,
+            last_activity_at=last_activity_at,
         )
 
 
@@ -177,10 +190,17 @@ def collect_prs(runner, limit=100, org=None):
     return prs, truncated
 
 
-def find_stale(prs, days=30, now=None):
+def _effective_activity_at(pr):
+    if pr.last_activity_at is not None and pr.last_activity_at > pr.updated_at:
+        return pr.last_activity_at
+    return pr.updated_at
+
+
+def find_stale(prs, days=30, now=None, *, require_assignee=False):
+    """Return PRs whose latest activity (update or review/comment) is older than `days`."""
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days)
-    return [pr for pr in prs if pr.updated_at <= cutoff]
+    return [pr for pr in prs if _effective_activity_at(pr) <= cutoff]
 
 
 CHECK_FAILURES = ("failure", "timed_out", "cancelled", "action_required", "stale")

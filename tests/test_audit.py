@@ -216,6 +216,26 @@ class FindStaleTest(unittest.TestCase):
         old = PR("o/r", 2, "old", "https://github.com/o/r/pull/2", False, "alice", now-timedelta(days=31))
         self.assertEqual(find_stale([recent, old], days=30, now=now), [old])
 
+    def test_unassigned_pr_with_recent_review_is_not_stale(self):
+        now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        active = PR(
+            "o/r", 3, "active unassigned", "https://github.com/o/r/pull/3",
+            False, "alice", now - timedelta(days=10),
+            assignees=(), last_activity_at=now - timedelta(days=2),
+        )
+        self.assertEqual(find_stale([active], days=5, now=now), [])
+        self.assertEqual(find_stale([active], days=5, now=now, require_assignee=True), [])
+
+    def test_unassigned_pr_without_recent_activity_is_stale(self):
+        now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        inactive = PR(
+            "o/r", 4, "stale unassigned", "https://github.com/o/r/pull/4",
+            False, "alice", now - timedelta(days=10),
+            assignees=(), last_activity_at=None,
+        )
+        self.assertEqual(find_stale([inactive], days=5, now=now), [inactive])
+        self.assertEqual(find_stale([inactive], days=5, now=now, require_assignee=True), [inactive])
+
 
 class FormatReportTest(unittest.TestCase):
     def test_report_includes_links_and_stale_count(self):
