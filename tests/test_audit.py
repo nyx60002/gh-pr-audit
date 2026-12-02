@@ -141,6 +141,31 @@ class CollectPrsTest(unittest.TestCase):
         self.assertEqual(len(prs), 1)
         self.assertEqual(len(calls), 3)
         self.assertTrue(all("--limit" in c and "25" in c for c in calls))
+        
+    def test_truncated_flag_based_on_unique_pr_count_not_per_role(self):
+        calls = []
+        def runner(args):
+            calls.append(args)
+            # Simulate a role query that returns exactly limit results
+            if "--author" in " ".join(args):
+                # Return 100 unique PRs for author role
+                return json.dumps([{
+                    "number": i, "title": f"PR {i}", "url": f"https://github.com/o/r/pull/{i}",
+                    "isDraft": False, "updatedAt": "2026-11-20T10:00:00Z",
+                    "repository": {"nameWithOwner": "o/r"}, "author": {"login": "alice"}
+                } for i in range(100)])
+            # Return 0 results for other roles
+            return "[]"
+        
+        # Test with limit=100 - should not be truncated since we have exactly 100 unique PRs
+        prs, truncated = _collect_with_limit_status(runner=runner, limit=100)
+        self.assertEqual(len(prs), 100)
+        self.assertFalse(truncated, "truncated should be False when unique PR count equals limit")
+        
+        # Test with limit=99 - should be truncated since we have 100 unique PRs
+        prs, truncated = _collect_with_limit_status(runner=runner, limit=99)
+        self.assertEqual(len(prs), 100)
+        self.assertTrue(truncated, "truncated should be True when unique PR count exceeds limit")
 
 
 class FindStaleTest(unittest.TestCase):

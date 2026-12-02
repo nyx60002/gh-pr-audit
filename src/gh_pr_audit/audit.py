@@ -105,7 +105,6 @@ def parse_prs(raw):
 
 def _collect_with_limit_status(runner, limit, orgs=None):
     found = {}
-    truncated = False
     if orgs:
         queries = [["--owner", owner] for owner in orgs]
     else:
@@ -119,10 +118,8 @@ def _collect_with_limit_status(runner, limit, orgs=None):
         before = set(found)
         for pr in matches:
             found[pr.url] = pr
-        # gh search already paginates internally up to --limit, and its pages can
-        # repeat URLs. Only a full page of *new* PRs means results were capped.
-        if len(matches) == limit and len(set(found) - before) == limit:
-            truncated = True
+    # Set truncated flag only if the final unique PR count exceeds the limit
+    truncated = len(found) > limit
     return sorted(found.values(), key=lambda pr: pr.updated_at, reverse=True), truncated
 
 

@@ -70,7 +70,7 @@ The JSON output also carries `truncated`, `future_count`, `future_urls`, `stale`
 
 ## Known limitations
 
-- Each search query is capped by `--limit` (default 100). When any role returns exactly that many results, Markdown warns that the audit may be incomplete and JSON sets `truncated` to `true`. The total counts unique PRs actually returned. Increase the limit to check for more results.
+- Each search query is capped by `--limit` (default 100). The `truncated` flag in the output is set to `true` only when the total number of unique PRs after deduplication exceeds the limit, not when individual role queries return exactly the limit. This ensures the flag only indicates when actual results were dropped.
 - CI status is opt-in via `--checks`; without it the report shows only activity dates. API errors degrade to `checks: unknown` instead of failing the audit.
 - Requires the `repo` scope on the `gh` token to see private repositories.
 
