@@ -79,6 +79,7 @@ class PR:
     is_draft: bool
     author: str
     updated_at: datetime
+    labels: tuple[str, ...] = ()
 
     @classmethod
     def from_search(cls, item):
@@ -101,6 +102,42 @@ ROLES = ("--author", "--assignee", "--review-requested")
 
 def parse_prs(raw):
     return [PR.from_search(item) for item in json.loads(raw or "[]")]
+
+
+def fetch_pr_labels(runner, pr):
+    """Return the label names of one pull request (one extra API call)."""
+    raw = runner([
+        "api", "--jq", ".labels | map(.name) | flatten | unique | sort",
+        f"repos/{pr.repo}/pulls/{pr.number}",
+    ])
+    try:
+        return [str(name) for name in json.loads(raw)]
+    except (RuntimeError, ValueError, json.JSONDecodeError):
+        return []
+
+
+def _annotate_labels(runner, prs, want=()):
+    """Add `labels` to each PR by querying the GitHub API once per PR."""
+    if not want:
+        return list(prs)
+    wanted = {w.lower() for w in want}
+    annotated = []
+    for pr in prs:
+        labels = fetch_pr_labels(runner, pr)
+        annotated.append(PR(
+            pr.repo, pr.number, pr.title, pr.url, pr.is_draft,
+            pr.author, pr.updated_at,
+            tuple(label for label in labels),
+        ))
+    return annotated
+
+
+def _filter_by_labels(prs, want):
+    """Keep a PR when any of its labels matches one of the requested labels."""
+    if not want:
+        return list(prs)
+    wanted = {w.lower() for w in want}
+    return [pr for pr in prs if any(label in wanted for label in pr.labels)]
 
 
 def _collect_with_limit_status(runner, limit, orgs=None):
@@ -133,10 +170,14 @@ def collect_prs(runner, limit=100, org=None):
     a plain owner, but also accepts ``acme,health`` so a single call audits
     several organisations at once, deduplicating PRs that appear under more
     than one owner.
+
+    Returns a 2-tuple ``(prs, truncated)`` so callers can distinguish an audit
+    that was capped by ``--limit`` (and may be incomplete) from one that
+    returned the full set it requested.
     """
     orgs = tuple(org.split(",")) if org else None
-    prs, _ = _collect_with_limit_status(runner, limit, orgs=orgs)
-    return prs
+    prs, truncated = _collect_with_limit_status(runner, limit, orgs=orgs)
+    return prs, truncated
 
 
 def find_stale(prs, days=30, now=None):
@@ -229,7 +270,7 @@ def format_report(prs, stale, days=30, now=None, *, truncated=False, checks=None
                     marker += f" ([failure]({info['url']}))"
             lines.append(
                 f"- [{pr.repo}#{pr.number}]({pr.url}) — {pr.title} "
-                f"@{pr.author}{marker}"
+                f"@{pr.author} [{', '.join(pr.labels)}]{marker}"
             )
         lines.append("")
     return "\n".join(lines)
@@ -275,6 +316,9 @@ def main(argv=None, runner=None):
                         help="Include CI check status (one extra gh api call per PR)")
     parser.add_argument("--checks-workers", type=int, default=4,
                         help="Concurrent check lookups, 1-8 (default: 4)")
+    parser.add_argument("--label", action="append", default=[], metavar="LABEL",
+                        help="Only show PRs that carry one of these labels "
+                             "(repeatable)")
     parser.add_argument("--verbose", action="store_true",
                         help="Print the resolved gh path to stderr")
     args = parser.parse_args(argv)
@@ -289,6 +333,8 @@ def main(argv=None, runner=None):
     now = datetime.now(timezone.utc)
     orgs = tuple(args.org.split(",")) if args.org else None
     prs, truncated = _collect_with_limit_status(runner, args.limit, orgs=orgs)
+    if args.label:
+        prs = _filter_by_labels(_annotate_labels(runner, prs, args.label), args.label)
     stale = find_stale(prs, days=args.days, now=now)
     future = future_prs(prs, now)
     checks = {}
@@ -312,6 +358,7 @@ def main(argv=None, runner=None):
                     "url": pr.url,
                     "author": pr.author,
                     "is_draft": pr.is_draft,
+                    "labels": list(pr.labels),
                     "updated_at": pr.updated_at.isoformat(),
                     "stale": pr in stale,
                     "checks": checks.get(pr.url),

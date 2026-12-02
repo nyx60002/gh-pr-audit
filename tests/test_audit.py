@@ -13,8 +13,9 @@ from subprocess import CompletedProcess
 
 from gh_pr_audit.audit import (
     PR, AuthError, GhExecutableError, NetworkError, RateLimitError,
-    _default_runner, collect_prs, find_stale, format_report,
-    collect_checks, main, parse_prs, redact, resolve_gh_path,
+    _annotate_labels, _default_runner, _filter_by_labels,
+    collect_prs, collect_checks, find_stale, format_report,
+    fetch_pr_labels, main, parse_prs, redact, resolve_gh_path,
 )
 
 SAMPLE = json.dumps([{
@@ -137,10 +138,48 @@ class CollectPrsTest(unittest.TestCase):
             calls.append(args)
             joined = " ".join(args)
             return SAMPLE if "--author" in joined or "--review-requested" in joined else "[]"
-        prs = collect_prs(runner=runner, limit=25)
+        prs, _ = collect_prs(runner=runner, limit=25)
         self.assertEqual(len(prs), 1)
         self.assertEqual(len(calls), 3)
         self.assertTrue(all("--limit" in c and "25" in c for c in calls))
+
+    def test_collect_prs_returns_truncation_flag(self):
+        def pr_dict(repo, number, url):
+            return {
+                "number": number,
+                "title": "Fix",
+                "url": url,
+                "isDraft": False,
+                "updatedAt": "2026-11-20T10:00:00Z",
+                "repository": {"nameWithOwner": repo},
+                "author": {"login": "alice"},
+            }
+
+        def runner_limited(args):
+            if "--author" in args:
+                return json.dumps([
+                    pr_dict("o/r", 1, "https://github.com/o/r/pull/1"),
+                    pr_dict("o/r", 2, "https://github.com/o/r/pull/2"),
+                ])
+            return "[]"
+
+        prs, truncated = collect_prs(runner=runner_limited, limit=2)
+        self.assertEqual(len(prs), 2)
+        self.assertTrue(truncated)
+
+        prs2, truncated2 = collect_prs(runner=runner_limited, limit=3)
+        self.assertEqual(len(prs2), 2)
+        self.assertFalse(truncated2)
+
+        def runner_org(args):
+            if "--owner" in args:
+                return json.dumps([pr_dict("acme/r", 1,
+                                           "https://github.com/acme/r/pull/1")])
+            return "[]"
+
+        prs3, truncated3 = collect_prs(runner=runner_org, limit=2, org="acme")
+        self.assertEqual(len(prs3), 1)
+        self.assertFalse(truncated3)
 
 
 class FindStaleTest(unittest.TestCase):
@@ -309,7 +348,7 @@ class OrgModeTest(unittest.TestCase):
             calls.append(args)
             return SAMPLE if "--owner" in args else "[]"
 
-        prs = collect_prs(runner, limit=25, org="acme")
+        prs, _ = collect_prs(runner, limit=25, org="acme")
 
         self.assertEqual(len(prs), 1)
         self.assertEqual(len(calls), 1)
@@ -362,7 +401,7 @@ class OrgModeTest(unittest.TestCase):
                 return json.dumps([payload])
             return SAMPLE if "--author" in args else "[]"
 
-        prs = collect_prs(runner, limit=25, org="acme,health")
+        prs, _ = collect_prs(runner, limit=25, org="acme,health")
 
         self.assertEqual(len(prs), 2)
         self.assertEqual(len(calls), 2)
@@ -423,7 +462,7 @@ class OrgModeTest(unittest.TestCase):
                 return json.dumps([pr_dict("health/r", 2, "https://github.com/health/r/pull/2")])
             return json.dumps([])
 
-        prs = collect_prs(runner, limit=25, org="acme,health")
+        prs, _ = collect_prs(runner, limit=25, org="acme,health")
 
         self.assertEqual(len(prs), 2)
         self.assertEqual({p.repo for p in prs}, {"acme/r", "health/r"})
@@ -489,6 +528,134 @@ class ResolveGhPathTest(unittest.TestCase):
                 main(["--format", "json"], runner=runner)
 
         self.assertEqual(json.loads(out.getvalue())["total"], 1)
+
+
+class LabelCliTest(unittest.TestCase):
+    def _runner(self, label_map=None):
+        label_map = label_map or {}
+
+        def runner(args):
+            joined = " ".join(args)
+            if "search" in joined:
+                return SAMPLE
+            if "api" in args and "pulls/" in args[-1]:
+                repo, number = _parse_pr_api_url(args[-1])
+                return json.dumps(label_map.get((repo, int(number)), []))
+            raise AssertionError(f"unexpected runner call: {args}")
+
+        return runner
+
+    def test_label_filter_returns_only_prs_with_that_label(self):
+        labels = {("o/r", 12): ["bug"]}
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--format", "json", "--label", "bug"], runner=self._runner(labels))
+        payload = json.loads(out.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["total"], 1)
+        self.assertEqual(payload["pull_requests"][0]["labels"], ["bug"])
+
+    def test_label_filter_warns_when_no_pr_matches(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--format", "json", "--label", "bug"], runner=self._runner({}))
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue())["total"], 0)
+
+    def test_help_lists_label_flag(self):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            with self.assertRaises(SystemExit) as caught:
+                main(["--help"], runner=lambda args: "[]")
+        self.assertEqual(caught.exception.code, 0)
+        self.assertIn("--label", out.getvalue())
+
+
+class _FakeRunner:
+    """Runner answering search results and per-PR label lookups from maps."""
+
+    def __init__(self, search="[]", labels=None, error_on_labels=False):
+        self.search = search
+        self.labels = labels or {}
+        self.error_on_labels = error_on_labels
+        self.calls = []
+
+    def __call__(self, args):
+        self.calls.append(args)
+        joined = " ".join(args)
+        if "search" in joined:
+            return self.search
+        if "api" in args and "pulls/" in args[-1]:
+            repo, number = _parse_pr_api_url(args[-1])
+            if self.error_on_labels:
+                return "{{not valid json"
+            return json.dumps(self.labels.get((repo, int(number)), []))
+        raise AssertionError(f"unexpected runner call: {args}")
+
+
+def _parse_pr_api_url(url):
+    """Extract (repo, number) from a GitHub API URL like repos/o/r/pulls/12."""
+    parts = url.rstrip("/").split("/")
+    pulls_idx = parts.index("pulls")
+    return "/".join(parts[1:pulls_idx]), parts[pulls_idx + 1]
+
+
+class LabelFilterTest(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        self.pr_a = PR("o/r", 1, "Fix", "https://example.com/1", False, "alice",
+                       self.now - timedelta(days=40), labels=("bug", "help wanted"))
+        self.pr_b = PR("o/r", 2, "Docs", "https://example.com/2", False, "alice",
+                       self.now - timedelta(days=40), labels=("documentation",))
+        self.pr_c = PR("o/r", 3, "No labels", "https://example.com/3", False, "alice",
+                       self.now - timedelta(days=40), labels=())
+
+    def test_keeps_prs_with_a_matching_label(self):
+        keep = _filter_by_labels([self.pr_a, self.pr_b, self.pr_c], ["bug"])
+        self.assertEqual([pr.number for pr in keep], [1])
+
+    def test_keeps_pr_when_any_label_matches(self):
+        keep = _filter_by_labels([self.pr_a, self.pr_b, self.pr_c], ["documentation"])
+        self.assertEqual([pr.number for pr in keep], [2])
+
+    def test_no_match_returns_empty(self):
+        self.assertEqual(_filter_by_labels([self.pr_a], ["needs-work"]), [])
+
+    def test_empty_want_returns_all(self):
+        self.assertEqual(len(_filter_by_labels([self.pr_a, self.pr_b], [])), 2)
+
+
+class LabelAnnotationTest(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 11, 30, tzinfo=timezone.utc)
+        self.pr_a = PR("o/r", 1, "Fix", "https://example.com/1", False, "alice",
+                       self.now - timedelta(days=40), labels=())
+        self.pr_b = PR("o/r", 2, "Docs", "https://example.com/2", False, "alice",
+                       self.now - timedelta(days=40), labels=())
+
+    def test_annotate_attaches_labels_from_api(self):
+        labels = {("o/r", 1): ["bug"], ("o/r", 2): ["feature"]}
+        runner = _FakeRunner(SAMPLE, labels=labels)
+        prs = _annotate_labels(runner, [self.pr_a, self.pr_b], want=["bug"])
+        self.assertEqual(len(prs), 2)
+        self.assertEqual(prs[0].labels, ("bug",))
+        self.assertEqual(prs[1].labels, ("feature",))
+
+    def test_annotate_skips_when_no_want(self):
+        runner = _FakeRunner(SAMPLE)
+        prs = _annotate_labels(runner, [self.pr_a])
+        self.assertEqual(len(prs), 1)
+        self.assertEqual(prs[0].labels, ())
+
+    def test_fetch_pr_labels_degrades_on_bad_json(self):
+        class BadRunner:
+            def __call__(self, args):
+                if "api" in args and "pulls/" in args[-1]:
+                    return "{not valid json"
+                return SAMPLE
+        pr = PR("o/r", 1, "x", "https://example.com/1", False, "alice",
+                datetime(2026, 11, 30, tzinfo=timezone.utc))
+        self.assertEqual(fetch_pr_labels(BadRunner(), pr), [])
 
 
 class MainTest(unittest.TestCase):
