@@ -13,7 +13,7 @@ from subprocess import CompletedProcess
 
 from gh_pr_audit.audit import (
     PR, AuthError, GhExecutableError, NetworkError, RateLimitError,
-    _default_runner, collect_prs, find_stale, format_report,
+    _default_runner, _collect_with_limit_status, collect_prs, find_stale, format_report,
     collect_checks, main, parse_prs, redact, resolve_gh_path,
 )
 
@@ -141,6 +141,35 @@ class CollectPrsTest(unittest.TestCase):
         self.assertEqual(len(prs), 1)
         self.assertEqual(len(calls), 3)
         self.assertTrue(all("--limit" in c and "25" in c for c in calls))
+
+    def test_truncated_false_when_full_page_is_deduplicated(self):
+        """Bug #29: uma role que devolve exatamente --limit não deve marcar
+        `truncated` quando a deduplicação deixa os novos abaixo do limite."""
+        def pr(repo, number, url):
+            return {
+                "number": number,
+                "title": "Fix",
+                "url": url,
+                "isDraft": False,
+                "updatedAt": "2026-11-20T10:00:00Z",
+                "repository": {"nameWithOwner": repo},
+                "author": {"login": "alice"},
+            }
+
+        def runner(args):
+            if "--author" in args:
+                return json.dumps([pr("o/r", 1, "https://github.com/o/r/pull/1")])
+            if "--assignee" in args:
+                # exatamente `limit` (2) itens, mas A já foi visto -> 1 novo
+                return json.dumps([
+                    pr("o/r", 1, "https://github.com/o/r/pull/1"),
+                    pr("o/r", 2, "https://github.com/o/r/pull/2"),
+                ])
+            return "[]"
+
+        prs, truncated = _collect_with_limit_status(runner, 2)
+        self.assertEqual(len(prs), 2)
+        self.assertFalse(truncated)  # novos < limite, mesmo com página cheia
 
 
 class FindStaleTest(unittest.TestCase):
