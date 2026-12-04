@@ -416,6 +416,22 @@ class ChecksConcurrencyTest(unittest.TestCase):
         self.assertEqual(result[prs[1].url]["state"], "unknown")
         self.assertEqual(result[prs[2].url]["state"], "passing")
 
+    def test_pr_without_assignee_but_recent_review_is_not_stale(self) -> None:
+        """Issue #24: ausência de assignee não é sinônimo de vencimento."""
+        now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        pr = PR("o/r", 7, "Fix", "https://github.com/o/r/pull/7",
+                False, "alice", now - timedelta(days=10),
+                last_activity_at=now - timedelta(days=2))  # review recente
+
+        self.assertEqual(find_stale([pr], days=5, now=now), [])
+
+    def test_pr_without_assignee_and_no_activity_is_stale(self) -> None:
+        now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        pr = PR("o/r", 8, "Fix", "https://github.com/o/r/pull/8",
+                False, "alice", now - timedelta(days=10))
+
+        self.assertEqual(find_stale([pr], days=5, now=now), [pr])
+
     def test_duplicate_prs_are_fetched_once(self):
         pr = PR("o/r", 1, "Fix", "https://github.com/o/r/pull/1",
                 False, "alice", datetime(2026, 11, 1, tzinfo=timezone.utc))
