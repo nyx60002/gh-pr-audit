@@ -827,6 +827,12 @@ class LabelFilterTest(unittest.TestCase):
     def test_no_match_returns_empty(self):
         self.assertEqual(_filter_by_labels([self.pr_a], ["needs-work"]), [])
 
+    def test_label_filter_is_case_insensitive(self):
+        pr = PR("o/r", 4, "Beginner", "https://example.com/4", False, "alice",
+                self.now - timedelta(days=1), labels=("Good First Issue",))
+        self.assertEqual(_filter_by_labels([pr], ["good first issue"]), [pr])
+        self.assertEqual(_filter_by_labels([pr], ["GOOD FIRST ISSUE"]), [pr])
+
     def test_empty_want_returns_all(self):
         self.assertEqual(len(_filter_by_labels([self.pr_a, self.pr_b], [])), 2)
 
@@ -846,6 +852,19 @@ class LabelAnnotationTest(unittest.TestCase):
         self.assertEqual(len(prs), 2)
         self.assertEqual(prs[0].labels, ("bug",))
         self.assertEqual(prs[1].labels, ("feature",))
+
+    def test_annotate_preserves_activity_and_assignees(self):
+        pr = PR("o/r", 1, "Fix", "https://example.com/1", False, "alice",
+                self.now - timedelta(days=40),
+                assignees=("bob",),
+                last_activity_at=self.now - timedelta(days=1))
+        runner = _FakeRunner(SAMPLE, labels={("o/r", 1): ["bug"]})
+
+        annotated = _annotate_labels(runner, [pr], want=["bug"])[0]
+
+        self.assertEqual(annotated.last_activity_at, pr.last_activity_at)
+        self.assertEqual(annotated.assignees, ("bob",))
+        self.assertEqual(find_stale([annotated], days=30, now=self.now), [])
 
     def test_annotate_skips_when_no_want(self):
         runner = _FakeRunner(SAMPLE)

@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -133,15 +133,10 @@ def _annotate_labels(runner, prs, want=()):
     """Add `labels` to each PR by querying the GitHub API once per PR."""
     if not want:
         return list(prs)
-    wanted = {w.lower() for w in want}
     annotated = []
     for pr in prs:
         labels = fetch_pr_labels(runner, pr)
-        annotated.append(PR(
-            pr.repo, pr.number, pr.title, pr.url, pr.is_draft,
-            pr.author, pr.updated_at,
-            tuple(label for label in labels),
-        ))
+        annotated.append(replace(pr, labels=tuple(labels)))
     return annotated
 
 
@@ -149,8 +144,11 @@ def _filter_by_labels(prs, want):
     """Keep a PR when any of its labels matches one of the requested labels."""
     if not want:
         return list(prs)
-    wanted = {w.lower() for w in want}
-    return [pr for pr in prs if any(label in wanted for label in pr.labels)]
+    wanted = {w.casefold() for w in want}
+    return [
+        pr for pr in prs
+        if any(label.casefold() in wanted for label in pr.labels)
+    ]
 
 
 def _collect_with_limit_status(runner, limit, orgs=None):
