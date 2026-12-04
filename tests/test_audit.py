@@ -416,6 +416,18 @@ class ChecksConcurrencyTest(unittest.TestCase):
         self.assertEqual(result[prs[1].url]["state"], "unknown")
         self.assertEqual(result[prs[2].url]["state"], "passing")
 
+    def test_find_stale_cutoff_is_inclusive(self) -> None:
+        """Issue #23: updated_at exatamente em now-days é stale (limite inclusivo)."""
+        now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        at_cutoff = PR("o/r", 9, "Fix", "https://github.com/o/r/pull/9",
+                       False, "alice", now - timedelta(days=5))
+        just_newer = PR("o/r", 10, "Fix", "https://github.com/o/r/pull/10",
+                        False, "alice", now - timedelta(days=5) + timedelta(seconds=1))
+
+        result = find_stale([at_cutoff, just_newer], days=5, now=now)
+
+        self.assertEqual(result, [at_cutoff])
+
     def test_pr_without_assignee_but_recent_review_is_not_stale(self) -> None:
         """Issue #24: ausência de assignee não é sinônimo de vencimento."""
         now = datetime(2026, 12, 4, tzinfo=timezone.utc)

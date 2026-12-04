@@ -59,7 +59,7 @@ Sample Markdown output:
 Generated: 2026-11-30T14:00:00+00:00
 
 - 3 open PRs
-- 1 stale PR (> 30 days without updates)
+- 1 stale PR (>= 30 days without updates)
 
 ## Needs action
 
@@ -67,6 +67,8 @@ Generated: 2026-11-30T14:00:00+00:00
 ```
 
 The JSON output also carries `truncated`, `future_count`, `future_urls`, `stale`, and a per-PR `checks` object when `--checks` is used, so automation can detect the same warnings shown in Markdown.
+
+A PR is considered stale when its latest activity timestamp (update, or a more recent review/comment when available) is **at or before** `now - N days` — the cutoff is inclusive. A PR exactly `N` days old is stale; one second newer is not.
 
 ## Known limitations
 
