@@ -41,6 +41,9 @@ python -m gh_pr_audit --org my-org --days 7
 # Only show PRs carrying one of these labels (repeatable)
 python -m gh_pr_audit --label bug --label "good first issue"
 
+# Only show stale PRs (both Markdown and JSON; --limit applies after the filter)
+python -m gh_pr_audit --only-stale --days 7 --format json
+
 # Include CI check status (one extra gh api call per PR)
 python -m gh_pr_audit --checks
 

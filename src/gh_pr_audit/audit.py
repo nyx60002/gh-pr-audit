@@ -355,6 +355,8 @@ def main(argv=None, runner=None):
     parser.add_argument("--label", action="append", default=[], metavar="LABEL",
                         help="Only show PRs that carry one of these labels "
                              "(repeatable)")
+    parser.add_argument("--only-stale", action="store_true",
+                        help="Show only stale PRs (both Markdown and JSON)")
     parser.add_argument("--verbose", action="store_true",
                         help="Print the resolved gh path to stderr")
     args = parser.parse_args(argv)
@@ -373,6 +375,10 @@ def main(argv=None, runner=None):
         prs = _filter_by_labels(_annotate_labels(runner, prs, args.label), args.label)
     stale = find_stale(prs, days=args.days, now=now)
     future = future_prs(prs, now)
+    if args.only_stale:
+        stale_set = set(stale)
+        prs = [pr for pr in prs if pr in stale_set][:args.limit]
+        stale = find_stale(prs, days=args.days, now=now)
     checks = {}
     if args.checks:
         checks = collect_checks(prs, runner, workers=args.checks_workers)

@@ -444,6 +444,93 @@ class ChecksConcurrencyTest(unittest.TestCase):
 
         self.assertEqual(find_stale([pr], days=5, now=now), [pr])
 
+    def test_only_stale_filters_markdown_to_stale_prs(self) -> None:
+        """Issue #38: --only-stale mantém só PRs vencidos na saída Markdown."""
+        from datetime import datetime as dt, timedelta as td, timezone as tz
+        now = dt(2026, 12, 4, tzinfo=tz.utc)
+        stale = PR("o/r", 11, "Old", "https://github.com/o/r/pull/11",
+                   False, "alice", now - td(days=40))
+        fresh = PR("o/r", 12, "New", "https://github.com/o/r/pull/12",
+                   False, "bob", now - td(days=1))
+        payload = json.dumps([
+            {"number": 11, "title": "Old", "url": stale.url, "isDraft": False,
+             "updatedAt": stale.updated_at.isoformat(),
+             "repository": {"nameWithOwner": "o/r"}, "author": {"login": "alice"}},
+            {"number": 12, "title": "New", "url": fresh.url, "isDraft": False,
+             "updatedAt": fresh.updated_at.isoformat(),
+             "repository": {"nameWithOwner": "o/r"}, "author": {"login": "bob"}},
+        ])
+        out = io.StringIO()
+        with mock_patch("gh_pr_audit.audit.datetime", wraps=dt) as clock:
+            clock.now.return_value = now
+            with contextlib.redirect_stdout(out):
+                main(["--days", "30", "--only-stale"], runner=lambda args: payload)
+        text = out.getvalue()
+        self.assertIn("Old", text)
+        self.assertNotIn("New", text)
+
+    def test_only_stale_json_keeps_truncated_flag(self) -> None:
+        """Issue #38: JSON com only_stale preserva truncated/incomplete."""
+        from datetime import datetime as dt, timedelta as td, timezone as tz
+        now = dt(2026, 12, 4, tzinfo=tz.utc)
+        pr = PR("o/r", 13, "Old", "https://github.com/o/r/pull/13",
+                False, "alice", now - td(days=40))
+        pr2 = PR("o/r", 14, "Old2", "https://github.com/o/r/pull/14",
+                 False, "alice", now - td(days=40))
+        payload = json.dumps([
+            {"number": n, "title": title, "url": url, "isDraft": False,
+             "updatedAt": (now - td(days=40)).isoformat(),
+             "repository": {"nameWithOwner": "o/r"}, "author": {"login": "alice"}}
+            for n, title, url in ((13, "Old", pr.url), (14, "Old2", pr2.url))
+        ])
+        out = io.StringIO()
+        with mock_patch("gh_pr_audit.audit.datetime", wraps=dt) as clock:
+            clock.now.return_value = now
+            with contextlib.redirect_stdout(out):
+                main(["--days", "30", "--limit", "1", "--only-stale", "--format", "json"],
+                     runner=lambda args: payload)
+        data = json.loads(out.getvalue())
+        self.assertTrue(data["truncated"])
+        self.assertEqual(data["total"], 1)
+        self.assertTrue(all(p["stale"] for p in data["pull_requests"]))
+
+    def test_only_stale_limit_applies_after_filter(self) -> None:
+        """Issue #38: --limit conta só os PRs pós-filtro."""
+        from datetime import datetime as dt, timedelta as td, timezone as tz
+        now = dt(2026, 12, 4, tzinfo=tz.utc)
+        payload = json.dumps([
+            {"number": n, "title": f"Old {n}", "url": f"https://github.com/o/r/pull/{n}",
+             "isDraft": False, "updatedAt": (now - td(days=40)).isoformat(),
+             "repository": {"nameWithOwner": "o/r"}, "author": {"login": "alice"}}
+            for n in (20, 21)
+        ])
+        out = io.StringIO()
+        with mock_patch("gh_pr_audit.audit.datetime", wraps=dt) as clock:
+            clock.now.return_value = now
+            with contextlib.redirect_stdout(out):
+                main(["--days", "30", "--only-stale", "--limit", "1", "--format", "json"],
+                     runner=lambda args: payload)
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["total"], 1)
+
+    def test_without_only_stale_output_is_unchanged(self) -> None:
+        from datetime import datetime as dt, timedelta as td, timezone as tz
+        now = dt(2026, 12, 4, tzinfo=tz.utc)
+        payload = json.dumps([
+            {"number": n, "title": t, "url": f"https://github.com/o/r/pull/{n}",
+             "isDraft": False, "updatedAt": (now - td(days=d)).isoformat(),
+             "repository": {"nameWithOwner": "o/r"}, "author": {"login": "alice"}}
+            for n, t, d in ((30, "Old", 40), (31, "New", 1))
+        ])
+        out = io.StringIO()
+        with mock_patch("gh_pr_audit.audit.datetime", wraps=dt) as clock:
+            clock.now.return_value = now
+            with contextlib.redirect_stdout(out):
+                main(["--days", "30", "--format", "json"], runner=lambda args: payload)
+        data = json.loads(out.getvalue())
+        self.assertEqual(data["total"], 2)
+        self.assertEqual(data["stale"], 1)
+
     def test_duplicate_prs_are_fetched_once(self):
         pr = PR("o/r", 1, "Fix", "https://github.com/o/r/pull/1",
                 False, "alice", datetime(2026, 11, 1, tzinfo=timezone.utc))
