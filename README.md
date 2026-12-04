@@ -38,6 +38,9 @@ python -m gh_pr_audit --days 14 --limit 200
 # Audit every open PR owned by an organization instead of your own
 python -m gh_pr_audit --org my-org --days 7
 
+# Only show PRs carrying one of these labels (repeatable)
+python -m gh_pr_audit --label bug --label "good first issue"
+
 # Include CI check status (one extra gh api call per PR)
 python -m gh_pr_audit --checks
 
