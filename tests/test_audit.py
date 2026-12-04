@@ -177,9 +177,22 @@ class CollectPrsTest(unittest.TestCase):
                 ])
             return "[]"
 
+        # unique == limit is NOT truncation (a filled page != capped results)
         prs, truncated = collect_prs(runner=runner_limited, limit=2)
         self.assertEqual(len(prs), 2)
-        self.assertTrue(truncated)
+        self.assertFalse(truncated)
+
+        # unique > limit IS truncation
+        def runner_overflow(args):
+            if "--author" in args:
+                return json.dumps([
+                    pr_dict("o/r", i, f"https://github.com/o/r/pull/{i}") for i in range(1, 4)
+                ])
+            return "[]"
+
+        prs_over, truncated_over = collect_prs(runner=runner_overflow, limit=2)
+        self.assertEqual(len(prs_over), 3)
+        self.assertTrue(truncated_over)
 
         prs2, truncated2 = collect_prs(runner=runner_limited, limit=3)
         self.assertEqual(len(prs2), 2)
