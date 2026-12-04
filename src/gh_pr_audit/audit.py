@@ -213,6 +213,9 @@ def fetch_checks(pr, runner):
             "api", f"repos/{pr.repo}/commits/refs%2Fpull%2F{pr.number}%2Fhead/check-runs",
         ])
         runs = json.loads(raw).get("check_runs", [])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        detail = f"gh check-runs timed out: {exc}" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+        return {"state": "unknown", "failing_count": 0, "url": None, "error": detail}
     except (RuntimeError, ValueError) as exc:
         return {"state": "unknown", "failing_count": 0, "url": None, "error": str(exc)}
 

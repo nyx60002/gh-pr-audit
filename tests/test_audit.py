@@ -9,13 +9,13 @@ import unittest
 from unittest.mock import patch as mock_patch
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 
 from gh_pr_audit.audit import (
     PR, AuthError, GhExecutableError, NetworkError, RateLimitError,
     _annotate_labels, _default_runner, _filter_by_labels,
     collect_prs, collect_checks, find_stale, format_report,
-    fetch_pr_labels, main, parse_prs, redact, resolve_gh_path,
+    fetch_checks, fetch_pr_labels, main, parse_prs, redact, resolve_gh_path,
 )
 
 SAMPLE = json.dumps([{
@@ -371,6 +371,50 @@ class ChecksConcurrencyTest(unittest.TestCase):
 
         self.assertGreaterEqual(peak, 2)
         self.assertLessEqual(peak, 2)
+
+    def test_fetch_checks_degrades_on_os_error(self) -> None:
+        pr = PR("o/r", 1, "Fix", "https://github.com/o/r/pull/1",
+                False, "alice", datetime(2026, 11, 1, tzinfo=timezone.utc))
+
+        def runner(args):
+            raise OSError("gh: No such file or directory")
+
+        result = fetch_checks(pr, runner)
+
+        self.assertEqual(result["state"], "unknown")
+        self.assertEqual(result["failing_count"], 0)
+        self.assertIn("No such file", result["error"])
+
+    def test_fetch_checks_degrades_on_timeout(self) -> None:
+        pr = PR("o/r", 2, "Fix", "https://github.com/o/r/pull/2",
+                False, "alice", datetime(2026, 11, 1, tzinfo=timezone.utc))
+
+        def runner(args):
+            raise TimeoutExpired("gh", 30)
+
+        result = fetch_checks(pr, runner)
+
+        self.assertEqual(result["state"], "unknown")
+        self.assertIn("timed out", result["error"].lower())
+
+    def test_collect_checks_survives_one_failing_runner(self) -> None:
+        prs = [
+            PR("o/r", n, "Fix", f"https://github.com/o/r/pull/{n}",
+               False, "alice", datetime(2026, 11, 1, tzinfo=timezone.utc))
+            for n in (1, 2, 3)
+        ]
+
+        def runner(args):
+            if "refs%2Fpull%2F2%2Fhead" in " ".join(args):
+                raise OSError("gh absent")
+            return ChecksTest.PASSING_RUNS
+
+        result = collect_checks(prs, runner)
+
+        self.assertEqual(len(result), 3)
+        self.assertEqual(result[prs[0].url]["state"], "passing")
+        self.assertEqual(result[prs[1].url]["state"], "unknown")
+        self.assertEqual(result[prs[2].url]["state"], "passing")
 
     def test_duplicate_prs_are_fetched_once(self):
         pr = PR("o/r", 1, "Fix", "https://github.com/o/r/pull/1",
