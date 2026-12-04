@@ -276,15 +276,31 @@ def format_report(prs, stale, days=30, now=None, *, truncated=False, checks=None
     return "\n".join(lines)
 
 
+_MISSING_REPO_SCOPE_RE = re.compile(
+    r"(?:['\"`]?\brepo\b['\"`]?\s+scope\b"
+    r"|\bscopes?\b[^\n]*\brepo\b"
+    r"|\bthe\s+listed\s+users\s+and\s+repositories\s+cannot\s+be\s+searched\b)",
+    re.I,
+)
+
+MISSING_REPO_SCOPE_HINT = (
+    "gh-pr-audit could not read a private repository. "
+    "Grant the 'repo' scope (or an equivalent fine-grained token) and re-run: "
+    'gh auth login --scopes "repo"'
+)
+
+
 def _default_runner(args, gh_path=None):
     executable = gh_path or resolve_gh_path()
     result = subprocess.run([executable, *args], capture_output=True, text=True)
     if result.returncode:
         detail = redact(result.stderr.strip()) or f"gh exited {result.returncode}"
+        if _MISSING_REPO_SCOPE_RE.search(detail):
+            raise AuthError(f"{MISSING_REPO_SCOPE_HINT} ({detail})")
         # gh uses process exit code 4 for authentication. HTTP status codes
         # appear in stderr and are distinct from process exit codes.
-        if result.returncode == 4 or re.search(r"\bHTTP 401\b", detail, re.I):
-            raise AuthError(f"GitHub authentication failed: {detail}")
+        if result.returncode == 4 or re.search(r"\b(?:HTTP 401|authentication required)\b", detail, re.I):
+            raise AuthError(f"{MISSING_REPO_SCOPE_HINT} ({detail})")
         if re.search(r"\b(?:HTTP 429|rate[- ]limit)\b", detail, re.I):
             raise RateLimitError(f"GitHub rate limit reached: {detail}")
         if re.search(

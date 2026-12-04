@@ -105,6 +105,20 @@ class GhRunnerFailureTest(unittest.TestCase):
                 self.assertIsInstance(error, GhExecutableError)
                 self.assertIn(diagnostic, str(error))
 
+    def test_missing_repo_scope_gives_actionable_auth_error(self):
+        for returncode, stderr in (
+            (1, "gh: To search private repositories, grant the 'repo' scope (HTTP 403)"),
+            (1, "HTTP 403: Resource not accessible by personal access token (requires one of the following scopes: ['repo'])"),
+            (1, "HTTP 422: Validation Failed (The listed users and repositories cannot be searched either because the resources do not exist or you do not have permission to view them.)"),
+            (1, "Error: Authentication required"),
+        ):
+            with self.subTest(returncode=returncode, stderr=stderr):
+                error = self.failure(returncode, stderr)
+                self.assertIsInstance(error, AuthError)
+                self.assertIsInstance(error, GhExecutableError)
+                self.assertIn("repo", str(error))
+                self.assertIn('gh auth login --scopes "repo', str(error))
+
     def test_classified_stderr_redacts_tokens_and_url_userinfo(self):
         token = "ghp_fixture_not_a_real_token"
         url_secret = "fixture-userinfo"
