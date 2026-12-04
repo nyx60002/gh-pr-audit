@@ -142,7 +142,6 @@ def _filter_by_labels(prs, want):
 
 def _collect_with_limit_status(runner, limit, orgs=None):
     found = {}
-    truncated = False
     if orgs:
         queries = [["--owner", owner] for owner in orgs]
     else:
@@ -153,13 +152,11 @@ def _collect_with_limit_status(runner, limit, orgs=None):
             "--limit", str(limit), "--json", FIELDS,
         ]
         matches = parse_prs(runner(args))
-        before = set(found)
         for pr in matches:
             found[pr.url] = pr
-        # gh search already paginates internally up to --limit, and its pages can
-        # repeat URLs. Only a full page of *new* PRs means results were capped.
-        if len(matches) == limit and len(set(found) - before) == limit:
-            truncated = True
+    # truncated means unique PRs after dedup exceeded the requested cap —
+    # not that any single role happened to fill a --limit page.
+    truncated = len(found) > limit
     return sorted(found.values(), key=lambda pr: pr.updated_at, reverse=True), truncated
 
 
@@ -246,7 +243,7 @@ def format_report(prs, stale, days=30, now=None, *, truncated=False, checks=None
         "",
     ]
     if truncated:
-        lines += ["Warning: a role search reached --limit. This audit may be incomplete.", ""]
+        lines += ["Warning: unique PR count exceeds --limit. This audit may be incomplete.", ""]
     future = future_prs(prs, now)
     if future:
         lines += [f"Warning: {_count(len(future), 'PR')} with a future timestamp; age clamped to 0d.", ""]

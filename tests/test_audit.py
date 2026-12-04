@@ -699,14 +699,92 @@ class MainTest(unittest.TestCase):
         self.assertFalse(data["truncated"])
         self.assertEqual(data["total"], 1)
 
+    def test_full_author_page_at_limit_is_not_truncated(self):
+        # Acceptance: a single role returning exactly --limit unique PRs is a
+        # normal pagination page, not data loss after deduplication.
+        records = [
+            {
+                "number": n,
+                "title": f"PR {n}",
+                "url": f"https://github.com/o/r/pull/{n}",
+                "isDraft": False,
+                "updatedAt": "2026-11-20T10:00:00Z",
+                "repository": {"nameWithOwner": "o/r"},
+                "author": {"login": "alice"},
+            }
+            for n in range(1, 101)
+        ]
+
+        def runner(args):
+            return json.dumps(records) if "--author" in args else "[]"
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--limit", "100", "--format", "json"], runner=runner)
+        payload = json.loads(out.getvalue())
+
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["total"], 100)
+        self.assertFalse(payload["truncated"])
+
+    def test_unique_count_over_limit_sets_truncated(self):
+        # Acceptance: truncated follows deduplicated unique count, not per-role
+        # row count. Two roles each return 10 distinct PRs under --limit 10.
+        authors = [
+            {
+                "number": n,
+                "title": f"Author {n}",
+                "url": f"https://github.com/o/r/pull/{n}",
+                "isDraft": False,
+                "updatedAt": "2026-11-20T10:00:00Z",
+                "repository": {"nameWithOwner": "o/r"},
+                "author": {"login": "alice"},
+            }
+            for n in range(1, 11)
+        ]
+        assignees = [
+            {
+                "number": n,
+                "title": f"Assignee {n}",
+                "url": f"https://github.com/o/r/pull/{n}",
+                "isDraft": False,
+                "updatedAt": "2026-11-20T10:00:00Z",
+                "repository": {"nameWithOwner": "o/r"},
+                "author": {"login": "bob"},
+            }
+            for n in range(11, 21)
+        ]
+
+        def runner(args):
+            if "--author" in args:
+                return json.dumps(authors)
+            if "--assignee" in args:
+                return json.dumps(assignees)
+            return "[]"
+
+        for fmt in ("json", "md"):
+            with self.subTest(fmt=fmt):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    code = main(["--limit", "10", "--format", fmt], runner=runner)
+                self.assertEqual(code, 2)
+                if fmt == "json":
+                    payload = json.loads(out.getvalue())
+                    self.assertTrue(payload["truncated"])
+                    self.assertEqual(payload["total"], 20)
+                else:
+                    self.assertIn("may be incomplete", out.getvalue())
+
     def test_exit_code_reflects_truncation(self):
         sample = json.loads(SAMPLE)[0]
         other = dict(sample, number=13, url="https://github.com/o/r/pull/13")
 
         def runner(args):
-            records = [sample, other] if "--author" in args else ([sample] if "--assignee" in args else [])
-            limit = int(args[args.index("--limit") + 1])
-            return json.dumps(records[:limit])
+            if "--author" in args:
+                return json.dumps([sample])
+            if "--assignee" in args:
+                return json.dumps([other])
+            return "[]"
 
         out = io.StringIO()
         with redirect_stdout(out):
@@ -721,28 +799,26 @@ class MainTest(unittest.TestCase):
             code = main(["--format", "json"], runner=runner)
         self.assertEqual(code, 0)
 
-
-
-    def test_warns_when_a_role_hits_limit_before_deduplication(self):
+    def test_role_at_limit_with_overlap_stays_under_cap(self):
+        # Dedup keeps unique count at the cap even when a role filled --limit.
         sample = json.loads(SAMPLE)[0]
         other = dict(sample, number=13, url="https://github.com/o/r/pull/13")
 
         def runner(args):
-            records = [sample, other] if "--author" in args else ([sample] if "--assignee" in args else [])
-            limit = int(args[args.index("--limit") + 1])
-            return json.dumps(records[:limit])
+            if "--author" in args:
+                return json.dumps([sample, other])
+            if "--assignee" in args:
+                return json.dumps([sample, other])
+            return "[]"
 
-        for fmt in ("json", "md"):
-            with self.subTest(fmt=fmt):
-                out = io.StringIO()
-                with redirect_stdout(out):
-                    main(["--limit", "1", "--format", fmt], runner=runner)
-                if fmt == "json":
-                    payload = json.loads(out.getvalue())
-                    self.assertTrue(payload["truncated"])
-                    self.assertEqual(payload["total"], 1)
-                else:
-                    self.assertIn("may be incomplete", out.getvalue())
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--limit", "2", "--format", "json"], runner=runner)
+        payload = json.loads(out.getvalue())
+
+        self.assertEqual(code, 0)
+        self.assertEqual(payload["total"], 2)
+        self.assertFalse(payload["truncated"])
 
 
 if __name__ == "__main__":
