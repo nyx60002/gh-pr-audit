@@ -61,13 +61,17 @@ def resolve_gh_path(override=None):
 
 
 _TOKEN_RE = re.compile(r"(?i)\b(?:gho_|ghp_|ghu_|ghs_|ghr_|github_pat_)[A-Za-z0-9_]+")
-_URL_TOKEN_RE = re.compile(r"(?i)x-access-token:[^@/\s]+@")
+_URL_USERINFO_RE = re.compile(
+    r"(?i)(?P<scheme>[a-z][a-z0-9+.-]*://)(?P<user>[^/@\s:]+):(?P<password>[^/@\s]+)@"
+)
 
 
 def redact(text):
     """Redact common GitHub tokens and token-bearing URL userinfo."""
     text = _TOKEN_RE.sub("[REDACTED]", text)
-    return _URL_TOKEN_RE.sub("x-access-token:[REDACTED]@", text)
+    return _URL_USERINFO_RE.sub(
+        lambda m: f"{m.group('scheme')}{m.group('user')}:[REDACTED]@", text
+    )
 
 
 @dataclass(frozen=True)

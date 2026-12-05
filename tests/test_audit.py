@@ -42,6 +42,16 @@ class RedactTest(unittest.TestCase):
         self.assertNotIn(secret, result)
         self.assertIn("[REDACTED]@", result)
 
+    def test_redacts_any_url_userinfo_password(self):
+        password = "my" + "RandomSecret123"
+        for username in ("user", "oauth2", "x-access-token"):
+            with self.subTest(username=username):
+                original = f"https://{username}:{password}@github.com/o/r.git"
+                result = redact(original)
+                self.assertNotIn(password, result)
+                self.assertIn("[REDACTED]@", result)
+                self.assertIn("github.com/o/r.git", result)
+
     def test_preserves_unrelated_text(self):
         self.assertEqual(redact("ordinary error message"), "ordinary error message")
 
