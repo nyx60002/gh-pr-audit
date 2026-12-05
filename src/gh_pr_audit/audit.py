@@ -347,7 +347,7 @@ def main(argv=None, runner=None):
     parser.add_argument("--format", choices=["md", "json"], default="md")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--org", metavar="OWNER",
-                       help="Audit open PRs in an organization (uses gh --owner)")
+                       help="Audit open PRs for comma-separated owners (uses gh --owner)")
     scope.add_argument("--mine", action="store_true",
                        help="Audit PRs involving @me (default)")
     parser.add_argument("--checks", action="store_true",
@@ -368,6 +368,11 @@ def main(argv=None, runner=None):
         parser.error("--limit must be at least 1")
     if args.days < 0:
         parser.error("--days must be 0 or greater")
+    orgs = None
+    if args.org is not None:
+        orgs = tuple(owner for owner in map(str.strip, args.org.split(",")) if owner)
+        if not orgs:
+            parser.error("--org requires at least one owner")
 
     if runner is None:
         gh_path = resolve_gh_path(os.environ.get("GH_PR_AUDIT_GH_PATH"))
@@ -375,7 +380,6 @@ def main(argv=None, runner=None):
             print(f"gh: {gh_path}", file=sys.stderr)
         runner = partial(_default_runner, gh_path=gh_path)
     now = datetime.now(timezone.utc)
-    orgs = tuple(args.org.split(",")) if args.org else None
     prs, truncated = _collect_with_limit_status(runner, args.limit, orgs=orgs)
     if args.label:
         prs = _filter_by_labels(_annotate_labels(runner, prs, args.label), args.label)
