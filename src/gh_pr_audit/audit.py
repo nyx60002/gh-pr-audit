@@ -283,7 +283,10 @@ def format_report(prs, stale, days=30, now=None, *, truncated=False, checks=None
         "",
     ]
     if truncated:
-        lines += ["Warning: unique PR count exceeds --limit. This audit may be incomplete.", ""]
+        lines += [
+            "Warning: Audit truncated — a role search hit --limit. This audit may be incomplete and may not include every open PR.",
+            "",
+        ]
     future = future_prs(prs, now)
     if future:
         lines += [f"Warning: {_count(len(future), 'PR')} with a future timestamp; age clamped to 0d.", ""]
@@ -413,6 +416,7 @@ def main(argv=None, runner=None):
             "days": args.days,
             "total": len(prs),
             "truncated": truncated,
+            "incomplete": truncated,
             "future_count": len(future),
             "future_urls": [pr.url for pr in future],
             "stale": len(stale),
@@ -436,5 +440,5 @@ def main(argv=None, runner=None):
         print(format_report(prs, stale, days=args.days, now=now,
                             truncated=truncated, checks=checks))
     if truncated:
-        return 2
+        return 1
     return 0

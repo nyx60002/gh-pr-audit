@@ -1074,7 +1074,7 @@ class MainTest(unittest.TestCase):
                 out = io.StringIO()
                 with redirect_stdout(out):
                     code = main(["--limit", "10", "--format", fmt], runner=runner)
-                self.assertEqual(code, 2)
+                self.assertEqual(code, 1)
                 if fmt == "json":
                     payload = json.loads(out.getvalue())
                     self.assertTrue(payload["truncated"])
@@ -1096,7 +1096,7 @@ class MainTest(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             code = main(["--limit", "1", "--format", "json"], runner=runner)
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 1)
 
     def test_exit_code_zero_when_not_truncated(self):
         def runner(args):
@@ -1126,6 +1126,34 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(payload["total"], 2)
         self.assertFalse(payload["truncated"])
+
+
+class TruncationContractTest(unittest.TestCase):
+    def test_json_exposes_incomplete_and_markdown_warns_above_all_prs(self):
+        def pr(n):
+            return {
+                "number": n, "title": f"Fix {n}", "url": f"https://github.com/o/r/pull/{n}",
+                "isDraft": False, "updatedAt": "2026-11-20T10:00:00Z",
+                "repository": {"nameWithOwner": "o/r"}, "author": {"login": "alice"},
+            }
+
+        def runner(args):
+            return json.dumps([pr(n) for n in range(1, 7)]) if "--author" in args else "[]"
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = main(["--limit", "3", "--format", "json"], runner=runner)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(code, 1)
+        self.assertTrue(payload["truncated"])
+        self.assertTrue(payload["incomplete"])
+
+        md = io.StringIO()
+        with redirect_stdout(md):
+            main(["--limit", "3", "--format", "md"], runner=runner)
+        text = md.getvalue()
+        self.assertIn("Audit truncated", text)
+        self.assertLess(text.index("Audit truncated"), text.index("## All open PRs"))
 
 
 if __name__ == "__main__":
