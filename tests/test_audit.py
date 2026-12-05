@@ -703,6 +703,30 @@ class OrgModeTest(unittest.TestCase):
         self.assertEqual(sorted(p["repo"] for p in data["pull_requests"]), ["acme/r", "health/r"])
 
 
+    def test_main_skips_empty_org_owners_and_preserves_order(self):
+        for value in ("o,,r", " o , , r "):
+            with self.subTest(value=value):
+                calls = []
+
+                def runner(args):
+                    calls.append(args)
+                    return "[]"
+
+                with contextlib.redirect_stdout(io.StringIO()):
+                    main(["--org", value], runner=runner)
+
+                self.assertEqual(len(calls), 2)
+                self.assertEqual([args[args.index("--owner") + 1] for args in calls], ["o", "r"])
+
+    def test_main_rejects_empty_org_list_without_searching(self):
+        for value in (",", " ,  ", ""):
+            with self.subTest(value=value):
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    with self.assertRaises(SystemExit) as exc:
+                        main(["--org", value], runner=lambda args: self.fail("unexpected search"))
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn("--org requires at least one owner", err.getvalue())
+
     def test_collect_prs_deduplicates_across_owners(self):
         def pr_dict(repo, number, url):
             return {
