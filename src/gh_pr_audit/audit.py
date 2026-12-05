@@ -376,11 +376,11 @@ def main(argv=None, runner=None):
     if args.label:
         prs = _filter_by_labels(_annotate_labels(runner, prs, args.label), args.label)
     stale = find_stale(prs, days=args.days, now=now)
-    future = future_prs(prs, now)
     if args.only_stale:
         stale_set = set(stale)
         prs = [pr for pr in prs if pr in stale_set][:args.limit]
         stale = find_stale(prs, days=args.days, now=now)
+    future = future_prs(prs, now)
     checks = {}
     if args.checks:
         checks = collect_checks(prs, runner, workers=args.checks_workers)

@@ -504,6 +504,34 @@ class ChecksConcurrencyTest(unittest.TestCase):
         self.assertEqual(data["total"], 1)
         self.assertTrue(all(p["stale"] for p in data["pull_requests"]))
 
+    def test_only_stale_json_drops_future_urls_from_filtered_prs(self) -> None:
+        """Issue #43: future warnings must describe the filtered output."""
+        from datetime import datetime as dt
+        from datetime import timedelta as td
+        from datetime import timezone as tz
+        now = dt(2026, 12, 4, tzinfo=tz.utc)
+        stale_url = "https://github.com/o/r/pull/40"
+        future_url = "https://github.com/o/r/pull/41"
+        payload = json.dumps([
+            {"number": 40, "title": "Old", "url": stale_url, "isDraft": False,
+             "updatedAt": (now - td(days=40)).isoformat(),
+             "repository": {"nameWithOwner": "o/r"}, "author": {"login": "alice"}},
+            {"number": 41, "title": "Future", "url": future_url, "isDraft": False,
+             "updatedAt": (now + td(days=3)).isoformat(),
+             "repository": {"nameWithOwner": "o/r"}, "author": {"login": "bob"}},
+        ])
+        out = io.StringIO()
+        with mock_patch("gh_pr_audit.audit.datetime", wraps=dt) as clock:
+            clock.now.return_value = now
+            with contextlib.redirect_stdout(out):
+                main(["--days", "30", "--only-stale", "--format", "json"],
+                     runner=lambda args: payload)
+
+        data = json.loads(out.getvalue())
+        self.assertEqual([pr["url"] for pr in data["pull_requests"]], [stale_url])
+        self.assertEqual(data["future_count"], 0)
+        self.assertEqual(data["future_urls"], [])
+
     def test_only_stale_limit_applies_after_filter(self) -> None:
         """Issue #38: --limit conta só os PRs pós-filtro."""
         from datetime import datetime as dt, timedelta as td, timezone as tz
