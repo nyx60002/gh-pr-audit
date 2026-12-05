@@ -364,6 +364,10 @@ def main(argv=None, runner=None):
     args = parser.parse_args(argv)
     if not 1 <= args.checks_workers <= 8:
         parser.error("--checks-workers must be between 1 and 8")
+    if args.limit < 1:
+        parser.error("--limit must be at least 1")
+    if args.days < 0:
+        parser.error("--days must be 0 or greater")
 
     if runner is None:
         gh_path = resolve_gh_path(os.environ.get("GH_PR_AUDIT_GH_PATH"))

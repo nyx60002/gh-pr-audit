@@ -551,6 +551,26 @@ class ChecksConcurrencyTest(unittest.TestCase):
         data = json.loads(out.getvalue())
         self.assertEqual(data["total"], 1)
 
+    def test_rejects_nonpositive_limit_and_negative_days(self) -> None:
+        """Issue #44: invalid bounds must fail before any gh call."""
+        from datetime import datetime as dt
+        from datetime import timezone as tz
+
+        for argv, expected in (
+            (["--limit", "0"], "--limit must be at least 1"),
+            (["--days", "-1"], "--days must be 0 or greater"),
+        ):
+            with self.subTest(argv=argv):
+                calls = []
+                stderr = io.StringIO()
+                with mock_patch("gh_pr_audit.audit.datetime", wraps=dt) as clock:
+                    clock.now.return_value = dt(2026, 12, 5, tzinfo=tz.utc)
+                    with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
+                        main(argv, runner=lambda args, calls=calls: calls.append(args))
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn(expected, stderr.getvalue())
+                self.assertEqual(calls, [])
+
     def test_without_only_stale_output_is_unchanged(self) -> None:
         from datetime import datetime as dt, timedelta as td, timezone as tz
         now = dt(2026, 12, 4, tzinfo=tz.utc)
