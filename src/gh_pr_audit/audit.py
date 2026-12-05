@@ -187,9 +187,24 @@ def collect_prs(runner, limit=100, org=None):
     that was capped by ``--limit`` (and may be incomplete) from one that
     returned the full set it requested.
     """
-    orgs = tuple(org.split(",")) if org else None
+    orgs = _normalize_orgs(org)
     prs, truncated = _collect_with_limit_status(runner, limit, orgs=orgs)
     return prs, truncated
+
+
+def _normalize_orgs(org):
+    """Return a de-duplicated tuple of non-empty owners, or None.
+
+    Accepts ``"acme,health"``, surrounding whitespace and blank segments such
+    as ``"acme,,health"``. Raises ``ValueError`` when the input contains no
+    usable owner (for example ``","``).
+    """
+    if not org:
+        return None
+    orgs = tuple(dict.fromkeys(part.strip() for part in org.split(",") if part.strip()))
+    if not orgs:
+        raise ValueError("at least one non-empty owner is required")
+    return orgs
 
 
 def _effective_activity_at(pr):
@@ -375,7 +390,10 @@ def main(argv=None, runner=None):
             print(f"gh: {gh_path}", file=sys.stderr)
         runner = partial(_default_runner, gh_path=gh_path)
     now = datetime.now(timezone.utc)
-    orgs = tuple(args.org.split(",")) if args.org else None
+    try:
+        orgs = _normalize_orgs(args.org)
+    except ValueError:
+        parser.error("--org must contain at least one non-empty owner")
     prs, truncated = _collect_with_limit_status(runner, args.limit, orgs=orgs)
     if args.label:
         prs = _filter_by_labels(_annotate_labels(runner, prs, args.label), args.label)

@@ -703,6 +703,44 @@ class OrgModeTest(unittest.TestCase):
         self.assertEqual(sorted(p["repo"] for p in data["pull_requests"]), ["acme/r", "health/r"])
 
 
+    def test_collect_prs_ignores_empty_and_whitespace_owners(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            if "--owner" in args:
+                owner = args[args.index("--owner") + 1]
+                return json.dumps([{
+                    "number": 14, "title": "Fix", "url": f"https://github.com/{owner}/r/pull/14",
+                    "isDraft": False, "updatedAt": "2026-11-20T10:00:00Z",
+                    "repository": {"nameWithOwner": f"{owner}/r"},
+                    "author": {"login": "alice"},
+                }])
+            return "[]"
+
+        prs, _ = collect_prs(runner, limit=25, org="  acme ,, health  ")
+
+        self.assertEqual(len(prs), 2)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual({c[c.index("--owner") + 1] for c in calls}, {"acme", "health"})
+
+    def test_collect_prs_rejects_all_empty_owners(self):
+        with self.assertRaises(ValueError):
+            collect_prs(lambda args: "[]", limit=25, org=",,")
+
+    def test_main_rejects_all_empty_owners(self):
+        calls = []
+
+        def runner(args):
+            calls.append(args)
+            return "[]"
+
+        with self.assertRaises(SystemExit) as caught:
+            with contextlib.redirect_stderr(io.StringIO()):
+                main(["--org", ",,", "--format", "json"], runner=runner)
+        self.assertEqual(caught.exception.code, 2)
+        self.assertEqual(calls, [])
+
     def test_collect_prs_deduplicates_across_owners(self):
         def pr_dict(repo, number, url):
             return {
